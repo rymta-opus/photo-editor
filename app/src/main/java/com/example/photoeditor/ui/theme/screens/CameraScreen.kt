@@ -29,7 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
-import com.example.photoeditor.viewmodel.PhotoViewModel
+import com.example.photoeditor.model.PhotoViewModel
 
 @Composable
 fun CameraScreen(

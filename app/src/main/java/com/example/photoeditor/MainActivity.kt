@@ -23,7 +23,7 @@ import com.example.photoeditor.ui.screens.GalleryScreen
 import com.example.photoeditor.ui.screens.MainScreen
 import com.example.photoeditor.ui.screens.PhotoViewScreen
 import com.example.photoeditor.ui.theme.PhotoEditorTheme
-import com.example.photoeditor.viewmodel.PhotoViewModel
+import com.example.photoeditor.model.PhotoViewModel
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {

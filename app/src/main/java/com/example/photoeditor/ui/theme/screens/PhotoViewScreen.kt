@@ -6,6 +6,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -15,7 +17,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.photoeditor.model.Photo
-import com.example.photoeditor.viewmodel.PhotoViewModel
+import com.example.photoeditor.model.PhotoViewModel
 
 @Composable
 fun PhotoViewScreen(
@@ -26,7 +28,6 @@ fun PhotoViewScreen(
     val photo by viewModel.selected.collectAsState()
     var showDeleteDialog by remember { mutableStateOf(false) }
 
-    // Якщо фото видалено (selected став null), повертаємось у галерею
     LaunchedEffect(photo) {
         if (photo == null) onBack()
     }
@@ -67,6 +68,14 @@ fun PhotoViewScreen(
                 Icon(Icons.Default.Delete, null, tint = Color(0xFFA6CDFF))
                 Spacer(Modifier.width(8.dp))
                 Text("Видалити", color = Color.White)
+            }
+            IconButton(onClick = { viewModel.toggleFavorite(current) }) {
+                Icon(
+                    imageVector = if (current.isFavorite) Icons.Default.Favorite
+                    else Icons.Default.FavoriteBorder,
+                    contentDescription = "Обране",
+                    tint = Color(0xFFA6CDFF)
+                )
             }
             Button(
                 onClick = { onEdit(current) },

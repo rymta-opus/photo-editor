@@ -8,6 +8,8 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -18,7 +20,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.photoeditor.model.Photo
-import com.example.photoeditor.viewmodel.PhotoViewModel
+import com.example.photoeditor.model.PhotoViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -31,7 +33,8 @@ fun GalleryScreen(
     val loading by viewModel.isLoading.collectAsState()
 
     LaunchedEffect(Unit) { viewModel.loadPhotos() }
-
+    var onlyFavorites by remember { mutableStateOf(false) }
+    val shown = if (onlyFavorites) photos.filter { it.isFavorite } else photos
     Scaffold(
         containerColor = Color(0xFF17191E),
         topBar = {
@@ -42,11 +45,22 @@ fun GalleryScreen(
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, "Назад")
                     }
                 },
+                actions = {
+                    IconButton(onClick = { onlyFavorites = !onlyFavorites }) {
+                        Icon(
+                            imageVector = if (onlyFavorites) Icons.Default.Favorite
+                            else Icons.Default.FavoriteBorder,
+                            contentDescription = "Лише обрані",
+                            tint = Color(0xFFA6CDFF)
+                        )
+                    }
+                },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = Color(0xFF17191E),
                     titleContentColor = Color.White,
                     navigationIconContentColor = Color.White
                 )
+
             )
         }
     ) { padding ->
@@ -66,7 +80,7 @@ fun GalleryScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    items(photos, key = { it.id }) { photo ->
+                    items(shown, key = { it.id }) { photo ->
                         AsyncImage(
                             model = photo.uri,
                             contentDescription = photo.name,
