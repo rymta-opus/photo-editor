@@ -32,7 +32,10 @@ fun GalleryScreen(
     val photos by viewModel.photos.collectAsState()
     val loading by viewModel.isLoading.collectAsState()
 
-    LaunchedEffect(Unit) { viewModel.loadPhotos() }
+    LaunchedEffect(Unit) {
+        viewModel.loadPhotos()
+        viewModel.refreshCloud()
+    }
     var onlyFavorites by remember { mutableStateOf(false) }
     val shown = if (onlyFavorites) photos.filter { it.isFavorite } else photos
     Scaffold(
@@ -95,4 +98,4 @@ fun GalleryScreen(
             }
         }
     }
-}
+}

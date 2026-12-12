@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- HTTP дозволено лише для локального сервера під час розробки -->
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">10.0.2.2</domain>
+        <domain includeSubdomains="false">localhost</domain>
+    </domain-config>
+    <!-- Для решти адрес (робочий сервер) — лише HTTPS -->
+    <base-config cleartextTrafficPermitted="false" />
+</network-security-config>

@@ -1,0 +1,13 @@
+[Unit]
+Description=PhotoApp API server
+After=network.target
+
+[Service]
+User=photoapp
+WorkingDirectory=/srv/photoapp
+EnvironmentFile=/srv/photoapp/.env
+ExecStart=/srv/photoapp/venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 2
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
