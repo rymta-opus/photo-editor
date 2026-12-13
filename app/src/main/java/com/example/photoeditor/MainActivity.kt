@@ -24,6 +24,7 @@ import com.example.photoeditor.ui.screens.MainScreen
 import com.example.photoeditor.ui.screens.PhotoViewScreen
 import com.example.photoeditor.ui.theme.PhotoEditorTheme
 import com.example.photoeditor.model.PhotoViewModel
+import com.example.photoeditor.model.EditorViewModel
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -33,7 +34,7 @@ class MainActivity : ComponentActivity() {
             PhotoEditorTheme {
                 val nav = rememberNavController()
                 val vm: PhotoViewModel = viewModel()
-                val selected by vm.selected.collectAsState()
+                val editorVm: EditorViewModel = viewModel()
 
                 NavHost(navController = nav, startDestination = "main") {
 
@@ -41,7 +42,10 @@ class MainActivity : ComponentActivity() {
                         MainScreen(
                             onCamera = { nav.navigate("camera") },
                             onGallery = { nav.navigate("gallery") },
-                            onEditor = { nav.navigate("editor") }
+                            onEditor = {
+                                vm.select(null)
+                                nav.navigate("editor")
+                            }
                         )
                     }
 
@@ -68,14 +72,29 @@ class MainActivity : ComponentActivity() {
                         PhotoViewScreen(
                             viewModel = vm,
                             onBack = { nav.popBackStack() },
-                            onEdit = { nav.navigate("editor") }
+                            onEdit = {
+                                vm.select(it)
+                                nav.navigate("editor")
+                            }
                         )
                     }
 
                     composable("editor") {
                         EditorScreen(
-                            photoUri = selected?.uri,
-                            onBack = { nav.popBackStack() }
+                            photoViewModel = vm,
+                            editorViewModel = editorVm,
+                            onBack = {
+                                nav.popBackStack()
+                            },
+                            onOpenGallery = {
+                                vm.select(null)
+                                nav.navigate("gallery") {
+                                    popUpTo("main") {
+                                        inclusive = false
+                                    }
+                                    launchSingleTop = true
+                                }
+                            }
                         )
                     }
                 }

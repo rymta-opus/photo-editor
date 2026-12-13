@@ -3,11 +3,14 @@ package com.example.photoeditor.data
 import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
+import android.graphics.Bitmap
+import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
 import com.example.photoeditor.model.Photo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Locale
 
@@ -65,6 +68,61 @@ class PhotoRepository(private val context: Context) {
             }
         }
     }
+
+    private fun newEditedPhotoValues(): ContentValues {
+        val name = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US)
+            .format(System.currentTimeMillis())
+
+        return ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, "EDIT_$name.jpg")
+            put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                put(MediaStore.Images.Media.RELATIVE_PATH, folder)
+            }
+        }
+    }
+
+    suspend fun saveEditedBitmap(bitmap: Bitmap): Uri =
+        withContext(Dispatchers.IO) {
+            val resolver = context.contentResolver
+            val values = newEditedPhotoValues()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                values.put(MediaStore.Images.Media.IS_PENDING, 1)
+            }
+
+            val uri = resolver.insert(collection, values)
+                ?: throw IOException("Не вдалося створити файл")
+            try {
+                val output = resolver.openOutputStream(uri)
+                    ?: throw IOException("Не вдалося відкрити файл")
+                output.use {
+                    val saved = bitmap.compress(
+                        Bitmap.CompressFormat.JPEG,
+                        95,
+                        it
+                    )
+                    if (!saved) {
+                        throw IOException("Не вдалося записати фотографію")
+                    }
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val completedValues = ContentValues().apply {
+                        put(MediaStore.Images.Media.IS_PENDING, 0)
+                    }
+                    resolver.update(
+                        uri,
+                        completedValues,
+                        null,
+                        null
+                    )
+                }
+                uri
+            } catch (e: Exception) {
+                resolver.delete(uri, null, null)
+                throw e
+            }
+        }
 
     suspend fun deletePhoto(photo: Photo): Boolean = withContext(Dispatchers.IO) {
         try {

@@ -15,7 +15,7 @@ log = logging.getLogger("photoapp")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    Base.metadata.create_all(engine)              # створення таблиць під час старту
+    Base.metadata.create_all(engine)
     settings.storage_dir.mkdir(parents=True, exist_ok=True)
     log.info("PhotoApp server started, storage=%s", settings.storage_dir)
     yield
