@@ -11,6 +11,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.photoeditor.data.PhotoRepository
 import com.example.photoeditor.editor.ImageProcessor
 import com.example.photoeditor.editor.PreviewRenderer
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -21,31 +22,39 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
+import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.milliseconds
 
 class EditorViewModel(app: Application) : AndroidViewModel(app) {
+
     private val repository = PhotoRepository(app)
     private val editHistory = EditHistory()
+
     private var baselineSnapshot: EditSnapshot? = null
     private var previewJob: Job? = null
-
     private var activeGestureSnapshot: EditSnapshot? = null
+
     private val _state = MutableStateFlow(EditorUiState())
     val state: StateFlow<EditorUiState> = _state.asStateFlow()
 
     fun loadPhoto(uri: Uri) {
-        if (_state.value.sourceUri == uri &&
-            _state.value.bitmap != null
-        ) return
+        if (_state.value.sourceUri == uri && _state.value.bitmap != null) return
+
+        previewJob?.cancel()
 
         viewModelScope.launch {
             _state.update {
                 it.copy(
                     sourceUri = uri,
                     bitmap = null,
+                    previewBitmap = null,
                     isLoading = true,
-                    error = null
+                    error = null,
+                    hasUnsavedChanges = false,
+                    showSavePreview = false,
+                    showSaveSuccess = false,
+                    savedUri = null
                 )
             }
 
@@ -69,9 +78,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 )
 
                 baselineSnapshot = initialState.toSnapshot()
-
                 _state.value = initialState
-
                 refreshPreview()
 
             } catch (e: Exception) {
@@ -127,11 +134,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     // preview
     private fun refreshPreview() {
         val snapshot = _state.value
-
         if (snapshot.bitmap == null) return
 
         previewJob?.cancel()
-
         previewJob = viewModelScope.launch {
             // delay
             delay(80.milliseconds)
@@ -142,17 +147,17 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 }
 
                 val current = _state.value
-                // prevent replace
-                if (
+                val stillCurrent =
                     current.sourceUri == snapshot.sourceUri &&
-                    current.toSnapshot() == snapshot.toSnapshot() &&
-                    current.activeTool == snapshot.activeTool
-                ) {
-                    _state.update {
-                        it.copy(previewBitmap = preview)
-                    }
+                            current.toSnapshot() == snapshot.toSnapshot() &&
+                            current.activeTool == snapshot.activeTool
+
+                if (stillCurrent) {
+                    _state.update { it.copy(previewBitmap = preview) }
+                } else {
+                    preview.recycle()
                 }
-            } catch (e: kotlinx.coroutines.CancellationException) {
+            } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 _state.update {
@@ -175,19 +180,16 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 if (width <= 0 || height <= 0) {
                     throw IOException("Некоректний розмір фотографії")
                 }
-                val scale = minOf(
+
+                val scale = min(
                     1.0,
                     maxDimension.toDouble() / maxOf(width, height)
                 )
-                val targetWidth =
-                    (width * scale).roundToInt().coerceAtLeast(1)
 
-                val targetHeight =
+                decoder.setTargetSize(
+                    (width * scale).roundToInt().coerceAtLeast(1),
                     (height * scale).roundToInt().coerceAtLeast(1)
-
-                decoder.setTargetSize(targetWidth, targetHeight)
-
-                // Потрібен звичайний Bitmap, придатний для обробки.
+                )
                 decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
             }
         }
@@ -220,9 +222,33 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun selectTool(tool: EditorTool) {
-        _state.update {
-            it.copy(activeTool = tool)
+        val before = _state.value
+        if (before.activeTool == tool) return
+
+        activeGestureSnapshot = null
+
+        var operations = before.geometryOperations
+
+        if (before.activeTool == EditorTool.CROP &&
+            before.cropBounds != CropBounds()
+        ) {
+            operations = operations + GeometryOperation.Crop(before.cropBounds)
         }
+
+        val next = before.copy(
+            geometryOperations = operations,
+            activeTool = tool,
+            cropRatio = CropRatio.FREE,
+            cropBounds = CropBounds()
+        )
+
+        _state.value = next.copy(
+            hasUnsavedChanges = next.toSnapshot() != baselineSnapshot,
+            canUndo = editHistory.canUndo(),
+            canRedo = editHistory.canRedo(),
+            showSavePreview = false,
+            savePreviewBitmap = null
+        )
 
         refreshPreview()
     }
@@ -270,40 +296,112 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     // crop
     private fun defaultCropBounds(
         state: EditorUiState,
-        ratio: Float?
+        targetRatio: Float?
+    ): CropBounds {
+        if (targetRatio == null || state.bitmap == null) {
+            return state.cropBounds
+        }
+
+        val (imageWidth, imageHeight) =
+            ImageProcessor.dimensionsAfterOperations(state)
+
+        if (imageWidth <= 0f || imageHeight <= 0f) {
+            return state.cropBounds
+        }
+        val current = state.cropBounds
+        val centerX = (current.left + current.right) / 2f
+        val centerY = (current.top + current.bottom) / 2f
+        val currentWidth = (current.right - current.left).coerceAtLeast(0.01f)
+        val currentHeight = (current.bottom - current.top).coerceAtLeast(0.01f)
+        val normalizedTargetRatio = targetRatio * imageHeight / imageWidth
+
+        var newWidth = currentWidth
+        var newHeight = currentHeight
+
+        if (currentWidth / currentHeight > normalizedTargetRatio) {
+            newHeight = currentWidth / normalizedTargetRatio
+        } else {
+            newWidth = currentHeight * normalizedTargetRatio
+        }
+        val maxWidth = (2f * min(centerX, 1f - centerX)).coerceAtLeast(0.01f)
+        val maxHeight = (2f * min(centerY, 1f - centerY)).coerceAtLeast(0.01f)
+        val scale = min(
+            1f,
+            min(maxWidth / newWidth, maxHeight / newHeight)
+        )
+
+        newWidth *= scale
+        newHeight *= scale
+
+        return CropBounds(
+            left = (centerX - newWidth / 2f).coerceAtLeast(0f),
+            top = (centerY - newHeight / 2f).coerceAtLeast(0f),
+            right = (centerX + newWidth / 2f).coerceAtMost(1f),
+            bottom = (centerY + newHeight / 2f).coerceAtMost(1f)
+        )
+    }
+
+    private fun boundsForRatio(
+        state: EditorUiState,
+        targetRatio: Float?
     ): CropBounds {
 
-        if (ratio == null || state.bitmap == null) {
-            return CropBounds()
+        if (targetRatio == null || state.bitmap == null) {
+            return state.cropBounds
         }
-        val bitmap = state.bitmap
-        val rotated = state.rotationDegrees.toInt() % 180 != 0
-        val width = if (rotated) bitmap.height else bitmap.width
-        val height = if (rotated) bitmap.width else bitmap.height
-        val imageRatio = width.toFloat() / height
 
-        return if (imageRatio > ratio) {
-            val cropWidth = ratio / imageRatio
+        val (imageWidth, imageHeight) =
+            ImageProcessor.dimensionsAfterOperations(state)
 
-            CropBounds(
-                left = (1f - cropWidth) / 2f,
-                right = (1f + cropWidth) / 2f
-            )
+        if (imageWidth <= 0f || imageHeight <= 0f) {
+            return state.cropBounds
+        }
+        val current = state.cropBounds
+        val centerX = (current.left + current.right) / 2f
+        val centerY = (current.top + current.bottom) / 2f
+        val currentWidth =
+            (current.right - current.left).coerceAtLeast(0.01f)
+        val currentHeight =
+            (current.bottom - current.top).coerceAtLeast(0.01f)
+        val normalizedTargetRatio =
+            targetRatio * imageHeight / imageWidth
+        var newWidth = currentWidth
+        var newHeight = currentHeight
+        if (currentWidth / currentHeight > normalizedTargetRatio) {
+            newHeight = currentWidth / normalizedTargetRatio
         } else {
-            val cropHeight = imageRatio / ratio
-
-            CropBounds(
-                top = (1f - cropHeight) / 2f,
-                bottom = (1f + cropHeight) / 2f
-            )
+            newWidth = currentHeight * normalizedTargetRatio
         }
+        val maxWidth = (
+                2f * minOf(centerX, 1f - centerX)
+                ).coerceAtLeast(0.01f)
+
+        val maxHeight = (
+                2f * minOf(centerY, 1f - centerY)
+                ).coerceAtLeast(0.01f)
+
+        val scale = minOf(
+            1f,
+            maxWidth / newWidth,
+            maxHeight / newHeight
+        )
+
+        newWidth *= scale
+        newHeight *= scale
+
+        return CropBounds(
+            left = centerX - newWidth / 2f,
+            top = centerY - newHeight / 2f,
+            right = centerX + newWidth / 2f,
+            bottom = centerY + newHeight / 2f
+        )
     }
 
     fun setCropRatio(ratio: CropRatio) {
         updateEdit {
             it.copy(
                 cropRatio = ratio,
-                cropBounds = defaultCropBounds(it, ratio.ratio)
+                cropBounds = boundsForRatio(it, ratio.ratio)
             )
         }
     }
@@ -326,13 +424,21 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    // spinning, spinning, itsumo to kawari nai my brain, no way,
+    fun resetCropSelection() {
+        updateEdit {
+            it.copy(
+                cropRatio = CropRatio.FREE,
+                cropBounds = CropBounds()
+            )
+        }
+        finishContinuousEdit()
+    }
 
     fun rotateRight() {
         updateEdit {
             it.copy(
-                rotationDegrees = (it.rotationDegrees + 90f) % 360f,
-                cropBounds = CropBounds()
+                geometryOperations = it.geometryOperations +
+                        GeometryOperation.Rotate(90f)
             )
         }
     }
@@ -340,32 +446,39 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun rotateLeft() {
         updateEdit {
             it.copy(
-                rotationDegrees = (it.rotationDegrees - 90f + 360f) % 360f,
-                cropBounds = CropBounds()
+                geometryOperations = it.geometryOperations +
+                        GeometryOperation.Rotate(-90f)
             )
         }
     }
 
     fun toggleMirrorHorizontal() {
         updateEdit {
-            it.copy(mirrorHorizontal = !it.mirrorHorizontal)
+            it.copy(
+                geometryOperations = it.geometryOperations +
+                        GeometryOperation.Mirror(
+                            horizontal = true,
+                            vertical = false
+                        )
+            )
         }
     }
 
     fun toggleMirrorVertical() {
         updateEdit {
-            it.copy(mirrorVertical = !it.mirrorVertical)
+            it.copy(
+                geometryOperations = it.geometryOperations +
+                        GeometryOperation.Mirror(
+                            horizontal = false,
+                            vertical = true
+                        )
+            )
         }
     }
 
-    // compare (to prev/origin)
     fun setComparing(value: Boolean) {
-        _state.update {
-            it.copy(isComparing = value)
-        }
+        _state.update { it.copy(isComparing = value) }
     }
-
-    // ctrl z ctrl y
 
     fun undo() {
         activeGestureSnapshot = null
@@ -388,7 +501,6 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
         val current = _state.value
         val next = editHistory.redo(current.toSnapshot()) ?: return
-
         val updated = current.applySnapshot(next)
 
         _state.value = updated.copy(
@@ -406,18 +518,13 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun resetEdits() {
         updateEdit {
             it.copy(
-                rotationDegrees = 0f,
-                mirrorHorizontal = false,
-                mirrorVertical = false,
-
+                geometryOperations = emptyList(),
                 cropRatio = CropRatio.FREE,
                 cropBounds = CropBounds(),
-
                 brightness = 0f,
                 contrast = 1f,
                 saturation = 1f,
                 sharpness = 0f,
-
                 filter = PhotoFilter.NONE,
                 filterIntensity = 1f
             )
@@ -425,11 +532,12 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun discardEdits() {
-
         val current = _state.value
         val baseline = baselineSnapshot ?: return
+
         activeGestureSnapshot = null
         editHistory.clear()
+
         val restored = current.applySnapshot(baseline)
 
         _state.value = restored.copy(
@@ -439,7 +547,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             isComparing = false,
             showSavePreview = false,
             showSaveSuccess = false,
-            savePreviewBitmap = null
+            savePreviewBitmap = null,
+            savedUri = null
         )
 
         refreshPreview()
@@ -455,15 +564,21 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val snapshot = _state.value
 
         return try {
-            _state.update {
-                it.copy(isSaving = true)
-            }
+            _state.update { it.copy(isSaving = true) }
 
             val preview = withContext(Dispatchers.Default) {
                 ImageProcessor.render(
                     state = snapshot,
                     maxDimension = 1800,
                     applyCrop = true
+                )
+            }
+
+            if (_state.value.toSnapshot() != snapshot.toSnapshot()) {
+                preview.recycle()
+                _state.update { it.copy(isSaving = false) }
+                return Result.failure(
+                    IllegalStateException("Налаштування змінилися. Спробуйте ще раз.")
                 )
             }
 
@@ -476,12 +591,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             }
 
             Result.success(Unit)
-
         } catch (e: Exception) {
-            _state.update {
-                it.copy(isSaving = false)
-            }
-
+            _state.update { it.copy(isSaving = false) }
             Result.failure(e)
         }
     }
@@ -501,9 +612,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val snapshot = _state.value
 
         return try {
-            _state.update {
-                it.copy(isSaving = true)
-            }
+            _state.update { it.copy(isSaving = true) }
 
             val rendered = withContext(Dispatchers.Default) {
                 ImageProcessor.render(
@@ -514,13 +623,13 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             }
 
             val uri = try {
-                repository.saveEditedBitmap(rendered)
+                withContext(Dispatchers.IO) {
+                    repository.saveEditedBitmap(rendered)
+                }
             } finally {
                 rendered.recycle()
             }
 
-            // Новий збережений стан стає базовим
-            // для подальшого редагування.
             baselineSnapshot = snapshot.toSnapshot()
             editHistory.clear()
             activeGestureSnapshot = null
@@ -541,18 +650,13 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             Result.success(uri)
 
         } catch (e: Exception) {
-            _state.update {
-                it.copy(isSaving = false)
-            }
-
+            _state.update { it.copy(isSaving = false) }
             Result.failure(e)
         }
     }
 
     // that one button that triggers when u edit the phot n save and decide to continue
     fun continueEditing() {
-        _state.update {
-            it.copy(showSaveSuccess = false)
-        }
+        _state.update { it.copy(showSaveSuccess = false) }
     }
 }

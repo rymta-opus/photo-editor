@@ -7,37 +7,37 @@ import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.Matrix
 import android.graphics.Paint
-import kotlin.math.roundToInt
 import androidx.core.graphics.createBitmap
 import androidx.core.graphics.scale
 import com.example.photoeditor.model.CropBounds
 import com.example.photoeditor.model.EditorUiState
-import kotlin.compareTo
+import com.example.photoeditor.model.GeometryOperation
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 object ImageProcessor {
 
     fun colorMatrix(state: EditorUiState): ColorMatrix {
-
-        val saturation = ColorMatrix().apply {
+        val saturationMatrix = ColorMatrix().apply {
             setSaturation(state.saturation)
         }
 
-        val c = state.contrast
-        val b = 128f * (1f - c) + state.brightness
+        val contrastValue = state.contrast
+        val brightnessOffset =
+            128f * (1f - contrastValue) + state.brightness
 
-        val contrast = ColorMatrix(
+        val contrastMatrix = ColorMatrix(
             floatArrayOf(
-                c, 0f, 0f, 0f, b,
-                0f, c, 0f, 0f, b,
-                0f, 0f, c, 0f, b,
+                contrastValue, 0f, 0f, 0f, brightnessOffset,
+                0f, contrastValue, 0f, 0f, brightnessOffset,
+                0f, 0f, contrastValue, 0f, brightnessOffset,
                 0f, 0f, 0f, 1f, 0f
             )
         )
 
         return ColorMatrix().apply {
-            postConcat(saturation)
-            postConcat(contrast)
-
+            postConcat(saturationMatrix)
+            postConcat(contrastMatrix)
             postConcat(
                 FilterManager.createMatrix(
                     state.filter,
@@ -47,49 +47,74 @@ object ImageProcessor {
         }
     }
 
+    fun dimensionsAfterOperations(state: EditorUiState): Pair<Float, Float> {
+        val source = requireNotNull(state.bitmap) {
+            "Фотографію не завантажено"
+        }
+
+        var width = source.width.toFloat()
+        var height = source.height.toFloat()
+
+        state.geometryOperations.forEach { operation ->
+            when (operation) {
+                is GeometryOperation.Crop -> {
+                    width *= (operation.bounds.right - operation.bounds.left)
+                        .coerceIn(0.001f, 1f)
+                    height *= (operation.bounds.bottom - operation.bounds.top)
+                        .coerceIn(0.001f, 1f)
+                }
+
+                is GeometryOperation.Rotate -> {
+                    val normalized = ((operation.degrees % 360f) + 360f) % 360f
+                    if (abs(normalized - 90f) < 0.01f ||
+                        abs(normalized - 270f) < 0.01f
+                    ) {
+                        val oldWidth = width
+                        width = height
+                        height = oldWidth
+                    }
+                }
+
+                is GeometryOperation.Mirror -> Unit
+            }
+        }
+
+        return width to height
+    }
+
     fun render(
         state: EditorUiState,
         maxDimension: Int? = null,
         applyCrop: Boolean = true
     ): Bitmap {
-
         val source = requireNotNull(state.bitmap) {
             "Фотографію не завантажено"
         }
 
-        // make preview
         var result = if (maxDimension != null) {
             resize(source, maxDimension)
         } else {
             source
         }
+        state.geometryOperations.forEach { operation ->
+            result = when (operation) {
+                is GeometryOperation.Crop ->
+                    crop(result, operation.bounds)
 
-        // rotate (spin (spinning, spinning! itsumo to kawarinai my brain, kouyou de kakimidashite))
-        result = rotate(result, state.rotationDegrees)
+                is GeometryOperation.Rotate ->
+                    rotate(result, operation.degrees)
 
-        // flip hor & vert
-        result = mirror(
-            result,
-            state.mirrorHorizontal,
-            state.mirrorVertical
-        )
-
-        // cropppp
-        if (applyCrop) {
-            result = crop(
-                result,
-                state.cropBounds,
-                state.cropRatio.ratio
-            )
+                is GeometryOperation.Mirror ->
+                    mirror(result, operation.horizontal, operation.vertical)
+            }
         }
-
-        // color corr
+        if (applyCrop) {
+            result = crop(result, state.cropBounds)
+        }
         val colored = createBitmap(result.width, result.height)
 
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            colorFilter = ColorMatrixColorFilter(
-                colorMatrix(state)
-            )
+            colorFilter = ColorMatrixColorFilter(colorMatrix(state))
         }
         Canvas(colored).drawBitmap(result, 0f, 0f, paint)
         return if (state.sharpness > 0f) {
@@ -99,25 +124,20 @@ object ImageProcessor {
         }
     }
 
-    private fun resize(
-        source: Bitmap,
-        maxDimension: Int
-    ): Bitmap {
+    private fun resize(source: Bitmap, maxDimension: Int): Bitmap {
         val largest = maxOf(source.width, source.height)
         if (largest <= maxDimension) return source
         val scale = maxDimension.toFloat() / largest
-        return source.scale(
-            (source.width * scale).roundToInt().coerceAtLeast(1),
-            (source.height * scale).roundToInt().coerceAtLeast(1)
-        )
+        val targetWidth = (source.width * scale).roundToInt().coerceAtLeast(1)
+        val targetHeight = (source.height * scale).roundToInt().coerceAtLeast(1)
+
+        return source.scale(targetWidth, targetHeight)
     }
 
-    private fun rotate(
-        source: Bitmap,
-        degrees: Float
-    ): Bitmap {
+    private fun rotate(source: Bitmap, degrees: Float): Bitmap {
         val normalized = ((degrees % 360f) + 360f) % 360f
-        if (normalized == 0f) return source
+        if (abs(normalized) < 0.001f) return source
+
         val matrix = Matrix().apply {
             postRotate(normalized)
         }
@@ -137,7 +157,6 @@ object ImageProcessor {
         horizontal: Boolean,
         vertical: Boolean
     ): Bitmap {
-
         if (!horizontal && !vertical) return source
 
         val matrix = Matrix().apply {
@@ -158,52 +177,23 @@ object ImageProcessor {
         )
     }
 
-    private fun crop(
-        source: Bitmap,
-        bounds: CropBounds,
-        targetRatio: Float?
-    ): Bitmap {
+    private fun crop(source: Bitmap, bounds: CropBounds): Bitmap {
         val width = source.width
         val height = source.height
-        var left = (
-                bounds.left.coerceIn(0f, 1f) * width
-                ).toInt()
-        var top = (
-                bounds.top.coerceIn(0f, 1f) * height
-                ).toInt()
-        var right = (
-                bounds.right.coerceIn(0f, 1f) * width
-                ).toInt()
-        var bottom = (
-                bounds.bottom.coerceIn(0f, 1f) * height
-                ).toInt()
-
-        left = left.coerceIn(0, width - 1)
-        top = top.coerceIn(0, height - 1)
-        right = right.coerceIn(left + 1, width)
-        bottom = bottom.coerceIn(top + 1, height)
-
-        var cropWidth = right - left
-        var cropHeight = bottom - top
-
-        // Дотримуємося заданих пропорцій.
-        if (targetRatio != null && targetRatio > 0f) {
-            val currentRatio =
-                cropWidth.toFloat() / cropHeight
-            if (currentRatio > targetRatio) {
-                val newWidth = (
-                        cropHeight * targetRatio
-                        ).toInt().coerceAtLeast(1)
-                left += (cropWidth - newWidth) / 2
-                cropWidth = newWidth
-
-            } else {
-                val newHeight = (
-                        cropWidth / targetRatio
-                        ).toInt().coerceAtLeast(1)
-                top += (cropHeight - newHeight) / 2
-                cropHeight = newHeight
-            }
+        val left = (bounds.left.coerceIn(0f, 0.999f) * width)
+            .toInt().coerceIn(0, width - 1)
+        val top = (bounds.top.coerceIn(0f, 0.999f) * height)
+            .toInt().coerceIn(0, height - 1)
+        val right = (bounds.right.coerceIn(0.001f, 1f) * width)
+            .toInt().coerceIn(left + 1, width)
+        val bottom = (bounds.bottom.coerceIn(0.001f, 1f) * height)
+            .toInt().coerceIn(top + 1, height)
+        val cropWidth = right - left
+        val cropHeight = bottom - top
+        if (left == 0 && top == 0 &&
+            cropWidth == width && cropHeight == height
+        ) {
+            return source
         }
 
         return Bitmap.createBitmap(
@@ -215,30 +205,16 @@ object ImageProcessor {
         )
     }
 
-    private fun sharpen(
-        source: Bitmap,
-        strength: Float
-    ): Bitmap {
-
+    private fun sharpen(source: Bitmap, strength: Float): Bitmap {
         val amount = strength.coerceIn(0f, 1.5f)
-
         if (amount <= 0f) return source
 
         val width = source.width
         val height = source.height
-
         val pixels = IntArray(width * height)
         val output = IntArray(width * height)
 
-        source.getPixels(
-            pixels,
-            0,
-            width,
-            0,
-            0,
-            width,
-            height
-        )
+        source.getPixels(pixels, 0, width, 0, 0, width, height)
 
         fun channel(pixel: Int, shift: Int): Int =
             (pixel shr shift) and 0xFF
@@ -247,29 +223,25 @@ object ImageProcessor {
             for (x in 0 until width) {
                 val index = y * width + x
                 val center = pixels[index]
-                val top = pixels[
-                    (y - 1).coerceAtLeast(0) * width + x
-                ]
-                val bottom = pixels[
-                    (y + 1).coerceAtMost(height - 1) * width + x
-                ]
-                val left = pixels[
-                    y * width + (x - 1).coerceAtLeast(0)
-                ]
-                val right = pixels[
-                    y * width + (x + 1).coerceAtMost(width - 1)
-                ]
+
+                val top = pixels[(y - 1).coerceAtLeast(0) * width + x]
+                val bottom = pixels[(y + 1).coerceAtMost(height - 1) * width + x]
+                val left = pixels[y * width + (x - 1).coerceAtLeast(0)]
+                val right = pixels[y * width + (x + 1).coerceAtMost(width - 1)]
+
                 fun sharpenChannel(shift: Int): Int {
-                    val centerValue = channel(center, shift)
-                    val neighbors =
-                        channel(top, shift) +
-                                channel(bottom, shift) +
-                                channel(left, shift) +
-                                channel(right, shift)
-                    val result =
-                        centerValue * (1f + 4f * amount) -
-                                neighbors * amount
-                    return result.roundToInt().coerceIn(0, 255)
+                    val centerValue = channel(center, shift).toFloat()
+                    val neighbours = (
+                            channel(top, shift) +
+                                    channel(bottom, shift) +
+                                    channel(left, shift) +
+                                    channel(right, shift)
+                            ).toFloat()
+
+                    return (
+                            centerValue * (1f + 4f * amount) -
+                                    neighbours * amount
+                            ).roundToInt().coerceIn(0, 255)
                 }
 
                 output[index] = Color.argb(
@@ -280,18 +252,9 @@ object ImageProcessor {
                 )
             }
         }
-        val result = createBitmap(width, height)
 
-        result.setPixels(
-            output,
-            0,
-            width,
-            0,
-            0,
-            width,
-            height
-        )
-
-        return result
+        return createBitmap(width, height).also {
+            it.setPixels(output, 0, width, 0, 0, width, height)
+        }
     }
 }

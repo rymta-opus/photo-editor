@@ -1,18 +1,23 @@
 package com.example.photoeditor.ui.theme.screens
 
 import android.graphics.Bitmap
+import android.net.Uri
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
@@ -31,6 +36,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
 
 private val ResultBackground = Color(0xFF17191E)
 private val ResultAccent = Color(0xFFA6CDFF)
@@ -43,16 +49,15 @@ fun SavePreviewScreen(
     onBack: () -> Unit,
     onConfirm: () -> Unit
 ) {
-
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(ResultBackground)
             .systemBarsPadding()
+            .navigationBarsPadding()
             .padding(20.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-
         Text(
             "Попередній перегляд",
             color = Color.White,
@@ -66,7 +71,7 @@ fun SavePreviewScreen(
             color = Color.LightGray
         )
 
-        Spacer(Modifier.height(20.dp))
+        Spacer(Modifier.height(16.dp))
 
         Box(
             modifier = Modifier
@@ -74,27 +79,22 @@ fun SavePreviewScreen(
                 .fillMaxWidth(),
             contentAlignment = Alignment.Center
         ) {
-
             if (bitmap != null) {
-
                 Image(
                     bitmap = bitmap.asImageBitmap(),
                     contentDescription = "Готова фотографія",
                     contentScale = ContentScale.Fit,
                     modifier = Modifier
                         .fillMaxWidth()
+                        .fillMaxHeight()
                         .clip(RoundedCornerShape(16.dp))
                 )
-
             } else {
-
-                CircularProgressIndicator(
-                    color = ResultAccent
-                )
+                CircularProgressIndicator(color = ResultAccent)
             }
         }
 
-        Spacer(Modifier.height(20.dp))
+        Spacer(Modifier.height(16.dp))
 
         Button(
             onClick = onConfirm,
@@ -106,17 +106,13 @@ fun SavePreviewScreen(
                 containerColor = ResultButton
             )
         ) {
-
             if (isSaving) {
-
                 CircularProgressIndicator(
                     modifier = Modifier.size(20.dp),
                     color = ResultAccent,
                     strokeWidth = 2.dp
                 )
-
             } else {
-
                 Text("Підтвердити збереження")
             }
         }
@@ -125,54 +121,84 @@ fun SavePreviewScreen(
             onClick = onBack,
             enabled = !isSaving
         ) {
-            Text(
-                "Повернутися до редагування",
-                color = ResultAccent
-            )
+            Text("Повернутися до редагування", color = ResultAccent)
         }
     }
 }
 
 @Composable
 fun SaveSuccessScreen(
+    savedUri: Uri?,
     onGallery: () -> Unit,
     onContinue: () -> Unit
 ) {
-
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(ResultBackground)
             .systemBarsPadding()
+            .navigationBarsPadding()
             .padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
+        Text(
+            "Результат збереження",
+            color = Color.White,
+            fontSize = 22.sp
+        )
 
-        Icon(
-            imageVector = Icons.Default.CheckCircle,
-            contentDescription = null,
-            tint = Color(0xFF79D69A),
-            modifier = Modifier.size(88.dp)
+        Spacer(Modifier.height(16.dp))
+
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            contentAlignment = Alignment.Center
+        ) {
+            if (savedUri != null) {
+                AsyncImage(
+                    model = savedUri,
+                    contentDescription = "Збережена фотографія",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(16.dp))
+                )
+            }
+        }
+
+        Spacer(Modifier.height(16.dp))
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            Icon(
+                imageVector = Icons.Default.CheckCircle,
+                contentDescription = "Успішно збережено",
+                tint = Color(0xFF79D69A),
+                modifier = Modifier.size(25.dp)
+            )
+
+            Spacer(Modifier.width(9.dp))
+
+            Text(
+                "Копію створено!",
+                color = Color.White,
+                fontSize = 21.sp
+            )
+        }
+
+        Spacer(Modifier.height(8.dp))
+
+        Text(
+            "Оригінальна фотографія залишилася без змін.",
+            color = Color.LightGray,
+            fontSize = 13.sp
         )
 
         Spacer(Modifier.height(24.dp))
-
-        Text(
-            "Копію створено!",
-            color = Color.White,
-            fontSize = 26.sp
-        )
-
-        Spacer(Modifier.height(12.dp))
-
-        Text(
-            "Відредаговану фотографію успішно збережено в галереї.",
-            color = Color.LightGray,
-            fontSize = 15.sp
-        )
-
-        Spacer(Modifier.height(36.dp))
 
         Button(
             onClick = onGallery,
@@ -186,13 +212,8 @@ fun SaveSuccessScreen(
             Text("Перейти в галерею")
         }
 
-        TextButton(
-            onClick = onContinue
-        ) {
-            Text(
-                "Продовжити редагування",
-                color = ResultAccent
-            )
+        TextButton(onClick = onContinue) {
+            Text("Продовжити редагування", color = ResultAccent)
         }
     }
 }

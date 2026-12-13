@@ -34,6 +34,15 @@ data class CropBounds(
     val bottom: Float = 1f
 )
 
+sealed interface GeometryOperation {
+    data class Crop(val bounds: CropBounds) : GeometryOperation
+    data class Rotate(val degrees: Float) : GeometryOperation
+    data class Mirror(
+        val horizontal: Boolean,
+        val vertical: Boolean
+    ) : GeometryOperation
+}
+
 data class EditorUiState(
     val sourceUri: Uri? = null,
     val bitmap: Bitmap? = null,
@@ -45,10 +54,7 @@ data class EditorUiState(
 
     val activeTool: EditorTool = EditorTool.LIGHT,
 
-    val rotationDegrees: Float = 0f,
-    val mirrorHorizontal: Boolean = false,
-    val mirrorVertical: Boolean = false,
-
+    val geometryOperations: List<GeometryOperation> = emptyList(),
     val cropRatio: CropRatio = CropRatio.FREE,
     val cropBounds: CropBounds = CropBounds(),
 
@@ -73,26 +79,19 @@ data class EditorUiState(
 )
 
 data class EditSnapshot(
-    val rotationDegrees: Float,
-    val mirrorHorizontal: Boolean,
-    val mirrorVertical: Boolean,
-
+    val geometryOperations: List<GeometryOperation>,
     val cropRatio: CropRatio,
     val cropBounds: CropBounds,
-
     val brightness: Float,
     val contrast: Float,
     val saturation: Float,
     val sharpness: Float,
-
     val filter: PhotoFilter,
     val filterIntensity: Float
 )
 
 fun EditorUiState.toSnapshot() = EditSnapshot(
-    rotationDegrees = rotationDegrees,
-    mirrorHorizontal = mirrorHorizontal,
-    mirrorVertical = mirrorVertical,
+    geometryOperations = geometryOperations.toList(),
     cropRatio = cropRatio,
     cropBounds = cropBounds,
     brightness = brightness,
@@ -104,9 +103,7 @@ fun EditorUiState.toSnapshot() = EditSnapshot(
 )
 
 fun EditorUiState.applySnapshot(snapshot: EditSnapshot) = copy(
-    rotationDegrees = snapshot.rotationDegrees,
-    mirrorHorizontal = snapshot.mirrorHorizontal,
-    mirrorVertical = snapshot.mirrorVertical,
+    geometryOperations = snapshot.geometryOperations.toList(),
     cropRatio = snapshot.cropRatio,
     cropBounds = snapshot.cropBounds,
     brightness = snapshot.brightness,
